@@ -1,8 +1,39 @@
 # GamePack Doctor
 
+**Offline game project inspector · 0.2.0**  
+Find missing resources, review risky filenames and make a filtered ZIP before handing a project to someone else.
+
+## Start in a browser
+
+1. [Download the project ZIP](https://github.com/TwinsStudi0/GamePack-Doctor/archive/refs/heads/main.zip) and extract it.
+2. Open **GamePack.html** locally in a recent desktop Chrome or Edge. No server, installation, API key or login is needed.
+3. Choose a folder or drop a ZIP. Search by path, filter by severity and review the suggested actions.
+4. Search for “Excluded” before exporting. Save an HTML or JSON report if needed. Keep the source as your backup.
+
+| Input | Browser checks |
+| --- | --- |
+| Unity | Editor version, package manifest, missing file metadata, repeated GUIDs and unresolved GUID references in selected text assets |
+| Godot | Project markers and quoted res:// references in scenes, scripts, resources and project settings, including case mismatches |
+| Unreal and Blender | File marker detection and generic checks only |
+| All projects | Conflicting or unsafe paths, Git LFS pointers, selected private filenames, private key headers and AWS access key patterns |
+
+### Export and limitations
+
+The browser creates a new stored ZIP. It skips .git, .godot, __MACOSX, .DS_Store, selected private filenames and Unity Library, Temp, Logs and obj folders next to a project marker. Path conflicts and detected credential patterns block export. Other findings remain for manual review. Empty directories, timestamps and executable modes are not preserved. Reports include filenames and resource paths.
+
+Use trusted UTF-8 ZIPs with stored or deflated files. Limits are 20,000 entries, 256 MiB input and expanded content, 100 Godot roots and fewer than 50,000 findings. Large scans can use several times the input size in memory. Text inspection covers selected extensions up to 1 MiB per file and 32 MiB total. ZIP64, encrypted archives and archived symlinks are unsupported. Dynamic references, installed packages and binary assets need manual verification. This is a preflight check, not a build or security guarantee.
+
+### Development
+
+- Run python -m unittest for CLI tests.
+- Run node test_core.mjs with Node 24 for archive round trips, corruption checks and project rules.
+- Optional browser suite: install Playwright with pip, run python -m playwright install chromium and python -m unittest browser_tests.
+
+## Python CLI
+
 Check a game project before sending a ZIP to a teammate. This small offline Python CLI reads folders and ZIP entries without extracting or changing them. No dependencies beyond Python 3.10+.
 
-## Quick start
+### Quick start
 
     python doctor.py path/to/project.zip
     python doctor.py path/to/project
@@ -19,7 +50,7 @@ On Windows you can use py instead of python. Output is JSON. Exit codes are 0 fo
 - private_file_name — review .env and private key filenames before sharing.
 - unsafe_path — rebuild the archive using relative paths.
 
-## Scope of v0.1.0
+### CLI scope
 
 Engine markers identify Godot and Unity. Generic checks apply to both. Unity metadata checks use the Assets directory name as a heuristic. Review false positives manually. Only the first 512 bytes per file are inspected. A clean report cannot guarantee working references, absence of secrets, archive integrity or a successful build. Use trusted, reasonably sized inputs. Reports contain filenames, so review before posting.
 
