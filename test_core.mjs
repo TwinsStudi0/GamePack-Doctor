@@ -33,3 +33,36 @@ patched.writeUInt32LE(compressed.length,18);patched.writeUInt32LE(compressed.len
 patched.writeUInt32LE(36+delta,patched.length-6);
 assert.deepEqual(await unzip(new Blob([patched])),[file('a','hello')]);
 console.log('ZIP and project checks passed');
+const demo=Function(script+';return demoFiles')();
+const trial=analyze(demo());
+assert.deepEqual(trial.report.issues.map(i=>i.issue),['Path case mismatch','Missing resource','Identical asset','Excluded private filename','Git LFS pointer']);
+assert.equal(trial.keep.length,5);
+assert.equal(check([file('game.uproject','{"FileVersion":3}')]).issues.length,0);
+assert.equal(check([file('game.uproject','bad')]).issues[0].issue,'Invalid Unreal descriptor');
+assert.equal(check([file('game.uproject','{"FileVersion":3,"Modules":[{"Name":"Car"}]}')]).issues.length,1);
+assert.equal(check([file('good.blend','BLENDER-v400')]).issues.length,0);
+assert.equal(check([file('broken.blend','')]).issues.length,1);
+assert.equal(check([file('a.png','abc'),file('other.png','abd')]).issues.length,0);
+console.log('Demo, duplicate and engine tests passed');
+// Smoke-test the complete inline script using a minimal DOM stand-in.
+const html=readFileSync(new URL('./GamePack.html',import.meta.url),'utf8');
+function element(){return {value:'',children:[],append(...args){this.children.push(...args)},replaceChildren(){this.children=[]}}}
+const nodes=Object.fromEntries([...html.split('<script>')[0].matchAll(/\bid=([A-Za-z]+)/g)].map(m=>[m[1],element()]));
+const doc={getElementById:id=>nodes[id],createElement:element};
+const app=Function('document',html.split('<script>')[1].split('</script>')[0]+';return {selected,pack,run}')(doc);
+await nodes.demo.onclick();
+assert.equal(nodes.count.textContent,6);
+assert.equal(nodes.errors.textContent,1);
+assert.equal(nodes.warnings.textContent,4);
+nodes.filter.value='backup';
+nodes.filter.oninput();
+const box=nodes.entries.children[0].children[0];
+box.checked=false;
+box.onchange();
+assert.equal(nodes.skip.textContent,2);
+const output=await unzip(app.pack(app.selected()));
+assert.equal(output.length,4);
+assert.ok(!output.some(f=>/backup|\.env/.test(f.name)));
+await nodes.demo.onclick();
+assert.equal(nodes.skip.textContent,1);
+console.log('Demo, file selection, ZIP contents and reset passed');

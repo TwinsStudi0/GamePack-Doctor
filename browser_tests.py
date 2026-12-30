@@ -93,3 +93,17 @@ class BrowserTests(unittest.TestCase):
         self.page.set_input_files("#zip", bad)
         self.page.wait_for_function("document.querySelector('#status').textContent.startsWith('Scan failed')")
         self.assertTrue(self.page.is_disabled("#exportZip"))
+
+    def test_demo_export(self):
+        self.page.click("#demo")
+        self.assertEqual(self.page.inner_text("#count"), "6")
+        self.page.click("#summary")
+        self.page.fill("#filter", "backup")
+        self.page.uncheck("#entries input")
+        self.assertEqual(self.page.inner_text("#skip"), "2")
+        with ZipFile(self.download("#exportZip")) as z:
+            self.assertEqual(len(z.namelist()), 4)
+            self.assertNotIn("Demo/Art/backup.png", z.namelist())
+        self.assertIn("Demo/Art/backup.png", self.download("#report").read_text())
+        self.assertEqual(json.loads(self.download("#json").read_text())["manualExclusions"],
+                         ["Demo/Art/backup.png"])

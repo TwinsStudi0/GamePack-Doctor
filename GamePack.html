@@ -4,17 +4,30 @@
 <title>GamePack Doctor · Offline inspector</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#0b121a;color:#ecf3fb;font:15px/1.5 system-ui}main{max-width:1060px;margin:auto;padding:28px 5%}header,nav,.bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{font-size:19px;font-weight:750}header small{margin-left:auto}small,.accent{color:#6be5c0}h1{font-size:clamp(28px,5vw,46px);letter-spacing:-1.5px;margin:38px 0 4px}p,footer{color:#aabed0;margin:5px 0 20px}button,input,select{font:inherit;border:1px solid #35495c;color:inherit;background:#192737;border-radius:9px;padding:10px 15px;max-width:100%}button{cursor:pointer;font-weight:600}button:hover{border-color:#63e8c3}button:first-child{background:#65e7c1;color:#092c28}button:disabled{opacity:.45;cursor:default}section{border:1px solid #2a4154;border-radius:16px;background:#101d2a;padding:22px;margin:22px 0}#drop{border-style:dashed}#status{display:block;margin-top:15px;overflow-wrap:anywhere}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px}.cards div{background:#152333;border-radius:12px;padding:15px;color:#aabed0}b{display:block;color:white;font-size:21px}article{padding:14px 0;border-bottom:1px solid #283949;overflow-wrap:anywhere}article strong{color:#ffc175}article p{margin:4px 0}code{color:#cfdef1}footer{font-size:13px}.bar{margin-top:16px}#q{flex:1;min-width:130px}#errors{color:#ff998c}#skip{color:#ffcb86}
+
+#demo{background:#33305b;color:#d8ceff;border-color:#766aca}
+#drop{background:linear-gradient(115deg,#122f36,#161f32)}
+#preview{margin:18px 0;color:#aabed0}summary{cursor:pointer;color:#85edd1}
+#entries{max-height:270px;overflow:auto}label{display:block;overflow-wrap:anywhere;padding:6px 0;border-bottom:1px solid #304151}
+label input{accent-color:#65e7c1}article strong[data-kind=Error]{color:#ff998c}
+#more{margin:10px 0}button:focus-visible{outline:3px solid #b4f9ea}
+@media(max-width:520px){section{padding:14px}nav button{flex:1}#demo{flex-basis:100%}.cards{grid-template-columns:1fr 1fr}b{overflow-wrap:anywhere}}
 </style>
 <main>
-<header><span class=accent>✚</span> GamePack Doctor <small>● Offline &nbsp; / &nbsp; 0.2.0</small></header>
+<header><span class=accent>✚</span> GamePack Doctor <small>● Offline &nbsp; / &nbsp; 0.3.0</small></header>
 <h1>Check your game before sharing.</h1>
 <p>Unity · Godot · Unreal · Blender &nbsp; / &nbsp; Files stay on this device.</p>
-<section id=drop><nav><button id=openZip>Choose ZIP</button><button id=openFolder>Choose folder</button></nav>
+<section id=drop><nav><button id=openZip>Choose ZIP</button><button id=openFolder>Choose folder</button><button id=demo>Try demo</button></nav>
 <input hidden type=file id=zip accept=".zip"><input hidden type=file id=folder webkitdirectory multiple>
-<output id=status>Or drop one ZIP here. Use trusted archives only.</output></section>
+<output aria-live=polite id=status>Or drop one ZIP here. Use trusted archives only.</output></section>
 <div class=cards><div>Detected<b id=engine>—</b></div><div>Files<b id=count>—</b></div><div>Errors<b id=errors>—</b></div><div>Warnings<b id=warnings>—</b></div><div>Excluded<b id=skip>—</b></div></div>
 <section><nav><input id=q placeholder="Search findings" aria-label="Search findings"><select id=level aria-label=Severity><option>All</option><option>Error</option><option>Warning</option></select></nav>
 <div id=list><p>Findings and suggested fixes will appear here.</p></div>
+<button hidden id=more>Show more findings</button>
+<details id=preview hidden><summary id=summary></summary>
+<p>Uncheck any additional files to omit them from the ZIP. Original files stay unchanged. Excluding referenced files can break a project.</p>
+<input id=filter placeholder="Filter export paths" aria-label="Filter export paths">
+<div id=entries></div><button id=nextFiles hidden>Show more files</button></details>
 <div class=bar><button id=report disabled>Save HTML report</button><button id=json disabled>JSON</button><button id=exportZip disabled>Export filtered ZIP</button></div></section>
 <footer>Export creates a new, uncompressed ZIP. Review exclusions first. Only known cache paths and selected private filenames are filtered. This tool cannot guarantee a working build or a secret-free archive.</footer>
 </main>
@@ -74,6 +87,11 @@ function pack(files){
  for(let i of [8,10])v.setUint16(i,files.length,true);v.setUint32(12,n,true);v.setUint32(16,offset,true);
  return new Blob([...body,...index,e],{type:'application/zip'})
 }
+function viewSafe(data){return data.length>=4?view(data).getUint32(0,true):0}
+function demoFiles(){
+ const sample={'project.godot':'[application]','player.gd':'load("res://Art/hero.png")\nload("res://Art/missing.png")','Art/Hero.png':'sample pixels','Art/backup.png':'sample pixels','.env':'example','models/tree.fbx':'version https://git-lfs.github.com/spec/v1'};
+ return Object.entries(sample).map(([name,text])=>({name:'Demo/'+name,data:enc.encode(text)}))
+}
 function analyze(files){
  const issues=[],engines=new Set(),names=new Set(),lower=new Map(),ids=new Map(),roots=[],keep=[];
  let blocked=false;
@@ -94,6 +112,7 @@ function analyze(files){
   }
  }
  check(roots.length<=100,'Too many Godot project roots');roots.sort((a,b)=>b.length-a.length);
+ const assets=new Map();
  let budget=32*MB;
  for(const f of files){
   const {name,data}=f,base=name.split('/').pop();
@@ -102,6 +121,26 @@ function analyze(files){
   if(/^(\.env(\..*)?|id_rsa|id_ed25519|.*\.(pfx|p12|key|pem))$/i.test(base)){
    add('Warning',name,'Excluded private filename','Share a sanitized example separately.');continue}
   keep.push(f);
+  if(/\.(png|jpe?g|webp|tga|wav|ogg|fbx|glb|dds|exr)$/i.test(name)&&data.length){
+   const key=data.length+'-'+crc(data);
+   const first=assets.get(key);
+   if(first&&data.every((byte,i)=>byte===first.data[i])){
+    add('Warning',name,'Identical asset','Same bytes as '+first.name+' ('+data.length+' bytes). Review references before removing either copy.');
+   }else assets.set(key,f);
+  }
+  if(/\.blend$/i.test(name)){
+   const head=dec.decode(data.subarray(0,7));
+   if(head!=='BLENDER'&&!(data[0]===31&&data[1]===139)&&viewSafe(data)!==0xfd2fb528)
+    add('Warning',name,'Unrecognized Blender header','Open a backup in Blender to verify the file. Compressed contents are not inspected.');
+  }
+  if(/\.uproject$/i.test(name)&&data.length<=MB){
+   try{
+    const descriptor=JSON.parse(dec.decode(data));
+    if(!Number.isInteger(descriptor?.FileVersion))throw Error();
+    if(descriptor.Modules?.length&&!names.has(name.slice(0,-base.length)+'Source/'+descriptor.Modules[0].Name+'/'+descriptor.Modules[0].Name+'.Build.cs'))
+     add('Warning',name,'Check Unreal module source','First module has no Build.cs at the conventional Source path. Verify custom layouts and prebuilt modules.');
+   }catch{add('Warning',name,'Invalid Unreal descriptor','Check JSON syntax and the integer FileVersion field.')}
+  }
   if(/^version https:\/\/git-lfs.github.com\/spec\/v1/.test(dec.decode(data.subarray(0,120))))add('Error',name,'Git LFS pointer','Fetch the original file using git lfs pull.');
   if(name.endsWith('ProjectSettings/ProjectVersion.txt')&&!names.has(name.replace(/ProjectSettings\/ProjectVersion.txt$/,'Packages/manifest.json')))add('Warning',name,'Missing package manifest','Check the Packages folder.');
   if(/(^|\/)Assets\//.test(name)&&!base.startsWith('.')&&!name.endsWith('.meta')&&!names.has(name+'.meta'))add('Warning',name,'Missing Unity metadata','Restore the matching .meta from source control.');
@@ -125,24 +164,51 @@ function analyze(files){
  }
  return {report:{engines:[...engines],files:files.length,excluded:files.length-keep.length,blocked,issues},keep}
 }
-let current,busy=false;
-function row(x){return '<article><strong>'+escapeHTML(x.severity+' · '+x.issue)+'</strong><br><code>'+escapeHTML(x.path)+'</code><p>'+escapeHTML(x.fix)+'</p></article>'}
+let current,busy=false,limit=150,fileLimit=100;
+const omitted=new Set();
+function selected(){return current.keep.filter(f=>!omitted.has(f.name))}
+function totals(){
+ const files=selected(),bytes=files.reduce((sum,f)=>sum+f.data.length,0);
+ $('summary').textContent='Review export · '+files.length+' files · '+bytes.toLocaleString()+' bytes before ZIP headers';
+ $('skip').textContent=current.report.excluded+omitted.size;
+ $('exportZip').disabled=current.report.blocked||!files.length;
+ current.report.manualExclusions=[...omitted];
+}
+function showFiles(){
+ if(!current)return;
+ const text=$('filter').value.toLowerCase(),matches=current.keep.filter(f=>f.name.toLowerCase().includes(text));
+ $('entries').replaceChildren();
+ for(const f of matches.slice(0,fileLimit)){
+  const label=document.createElement('label'),box=document.createElement('input');
+  box.type='checkbox';box.checked=!omitted.has(f.name);
+  box.onchange=()=>{if(box.checked)omitted.delete(f.name);else omitted.add(f.name);totals()};
+  label.append(box,' '+f.name+' · '+f.data.length.toLocaleString()+' B');$('entries').append(label)
+ }
+ $('nextFiles').hidden=matches.length<=fileLimit;
+}
+$('filter').oninput=()=>{fileLimit=100;showFiles()};
+$('nextFiles').onclick=()=>{fileLimit+=100;showFiles()};
+$('more').onclick=()=>{limit+=150;render()};
+$('demo').onclick=()=>run(demoFiles(),false,true);
+function row(x){return '<article><strong data-kind="'+x.severity+'">'+escapeHTML(x.severity+' · '+x.issue)+'</strong><br><code>'+escapeHTML(x.path)+'</code><p>'+escapeHTML(x.fix)+'</p></article>'}
 function render(){
  if(!current)return;
  const items=current.report.issues.filter(x=>($('level').value==='All'||$('level').value===x.severity)&&Object.values(x).join(' ').toLowerCase().includes($('q').value.toLowerCase()));
- $('list').innerHTML='<p>'+items.length+' matching findings'+(items.length>150?' · first 150 shown, save report for all':'')+'</p>'+items.slice(0,150).map(row).join('')
+ $('list').innerHTML='<p>'+items.length+' matching findings'+(items.length>limit?' · first '+limit+' shown':'')+'</p>'+items.slice(0,limit).map(row).join('')
+ $('more').hidden=items.length<=limit;
 }
 function save(name,data){
  const a=document.createElement('a');a.href=URL.createObjectURL(data);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
 }
-async function run(files,folder){
- if(!files.length||busy)return;busy=true;current=null;
- for(const id of ['report','json','exportZip','openZip','openFolder'])$(id).disabled=true;
+async function run(files,folder,demo=false){
+ if(!files.length||busy)return;busy=true;current=null;omitted.clear();limit=150;fileLimit=100;
+ $('filter').value='';$('preview').hidden=$('more').hidden=true;$('preview').open=false;
+ for(const id of ['report','json','exportZip','openZip','openFolder','demo'])$(id).disabled=true;
  for(const id of ['engine','count','skip','warnings','errors'])$(id).textContent='—';
  $('status').textContent='Reading project…';$('list').textContent='';$('q').value='';$('level').value='All';
  try{
   let entries=[];
-  if(folder){
+  if(demo)entries=files;else if(folder){
    check(files.length<=20000&&files.reduce((s,f)=>s+f.size,0)<=256*MB,'Folder exceeds 20,000 files or 256 MiB');
    for(const f of files)entries.push({name:f.webkitRelativePath,data:new Uint8Array(await f.arrayBuffer())})
   }else{check(files.length===1,'Choose one ZIP');entries=await unzip(files[0])}
@@ -151,10 +217,10 @@ async function run(files,folder){
   $('engine').textContent=r.engines.join(', ')||'Generic';$('count').textContent=r.files;$('skip').textContent=r.excluded;
   $('errors').textContent=r.issues.filter(x=>x.severity==='Error').length;
   $('warnings').textContent=r.issues.filter(x=>x.severity==='Warning').length;
-  $('status').textContent=(folder?files[0].webkitRelativePath.split('/')[0]:files[0].name)+' · '+(r.blocked?'Export blocked. Resolve unsafe paths or possible credentials.':'Scan complete. Review findings before sharing.');
-  $('report').disabled=$('json').disabled=false;$('exportZip').disabled=r.blocked||!current.keep.length;render()
+  $('status').textContent=(demo?'Synthetic demo · placeholder assets':folder?files[0].webkitRelativePath.split('/')[0]:files[0].name)+' · '+(r.blocked?'Export blocked. Resolve unsafe paths or possible credentials.':'Scan complete. Review findings before sharing.');
+  $('report').disabled=$('json').disabled=false;$('exportZip').disabled=r.blocked||!current.keep.length;$('preview').hidden=false;totals();showFiles();render()
  }catch(e){$('status').textContent='Scan failed · '+e.message}
- finally{busy=false;$('openZip').disabled=$('openFolder').disabled=false}
+ finally{busy=false;$('openZip').disabled=$('openFolder').disabled=$('demo').disabled=false}
 }
 $('openZip').onclick=()=>$('zip').click();$('openFolder').onclick=()=>$('folder').click();
 for(const id of ['zip','folder'])$(id).onchange=e=>{run([...e.target.files],id==='folder');e.target.value=''};
@@ -163,7 +229,7 @@ $('q').oninput=$('level').onchange=render;
 $('json').onclick=()=>save('gamepack.json',new Blob([JSON.stringify(current.report,null,2)],{type:'application/json'}));
 $('report').onclick=()=>{
  const r=current.report;
- save('gamepack-report.html',new Blob(['<!doctype html><meta charset=utf-8><title>GamePack report</title><style>body{font:16px system-ui;margin:5%;overflow-wrap:anywhere}article{border-top:1px solid #aaa;padding:12px}</style><h1>GamePack Doctor</h1>',escapeHTML(r.engines.join(', ')||'Generic'),' · '+r.files+' files · '+r.excluded+' excluded · '+r.issues.length+' findings',...r.issues.map(row)],{type:'text/html'}))
+ save('gamepack-report.html',new Blob(['<!doctype html><meta charset=utf-8><title>GamePack report</title><style>body{font:16px system-ui;margin:5%;overflow-wrap:anywhere}article{border-top:1px solid #aaa;padding:12px}</style><h1>GamePack Doctor</h1>',escapeHTML(r.engines.join(', ')||'Generic'),' · '+r.files+' files · '+(r.excluded+r.manualExclusions.length)+' excluded · '+r.issues.length+' findings',...r.issues.map(row),...r.manualExclusions.map(path=>row({severity:'Manual',issue:'Excluded from ZIP',path,fix:'User selection'}))],{type:'text/html'}))
 };
-$('exportZip').onclick=()=>save('gamepack-filtered.zip',pack(current.keep));
+$('exportZip').onclick=()=>save('gamepack-filtered.zip',pack(selected()));
 </script></html>
